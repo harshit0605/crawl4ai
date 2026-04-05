@@ -1,0 +1,20 @@
+{
+  "type": "BrowserConfig",
+  "params": {
+    "browser_runtime": "camoufox",
+    "browser_type": "firefox",
+    "use_persistent_context": true,
+    "user_data_dir": "/app/browser-profiles/camoufox-default",
+    "proxy_config": {
+      "server": "http://proxy.example.com:8080",
+      "username": "username",
+      "password": "password"
+    },
+    "camoufox_options": {
+      "headless": "virtual",
+      "geoip": true,
+      "humanize": true
+    },
+    "extra_args": []
+  }
+}

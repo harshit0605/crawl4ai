@@ -203,6 +203,18 @@ The `docker-compose.yml` file in the project root provides a simplified approach
     ENABLE_GPU=true docker compose up --build -d
     ```
 
+*   **Build for Camoufox on Linux / VPS:**
+    ```bash
+    INSTALL_CAMOUFOX=true docker compose up --build -d
+    ```
+
+    This enables the optional Camoufox runtime, installs `xvfb`, and creates named volumes for:
+
+    - `/home/appuser/.cache`
+    - `/app/browser-profiles`
+
+    Those volumes let persistent Camoufox profiles survive container restarts.
+
 > The server will be available at `http://localhost:11235`.
 
 #### 4. Stopping the Service
@@ -259,6 +271,25 @@ docker buildx build \
       --env-file .llm.env \
       --shm-size=1g \
       crawl4ai-local:latest
+    ```
+
+*   **Camoufox with a persistent profile volume:**
+    ```bash
+    docker buildx build \
+      --build-arg INSTALL_CAMOUFOX=true \
+      -t crawl4ai-local:camoufox \
+      --load .
+
+    docker run -d \
+      -p 11235:11235 \
+      --name crawl4ai-camoufox \
+      --env-file .llm.env \
+      --shm-size=1g \
+      -v crawl4ai-cache:/home/appuser/.cache \
+      -v crawl4ai-browser-profiles:/app/browser-profiles \
+      -e CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE=/app/camoufox-default-browser.json \
+      -v $(pwd)/deploy/docker/camoufox-default-browser.example.json:/app/camoufox-default-browser.json:ro \
+      crawl4ai-local:camoufox
     ```
 
 > The server will be available at `http://localhost:11235`.
@@ -422,6 +453,7 @@ docker buildx build \
 | Argument     | Description                              | Default   | Options                            |
 | :----------- | :--------------------------------------- | :-------- | :--------------------------------- |
 | INSTALL_TYPE | Feature set                              | `default` | `default`, `all`, `torch`, `transformer` |
+| INSTALL_CAMOUFOX | Include Camoufox runtime, GeoIP dataset support, and Linux virtual-display deps | `false` | `true`, `false` |
 | ENABLE_GPU   | GPU support (CUDA for AMD64)           | `false`   | `true`, `false`                    |
 | APP_HOME     | Install path inside container (advanced) | `/app`    | any valid path                   |
 | USE_LOCAL    | Install library from local source        | `true`    | `true`, `false`                    |
@@ -440,6 +472,10 @@ docker buildx build \
     *   Use `docker compose` profiles (`local-amd64`, `local-arm64`) for easy platform-specific local builds.
 3.  **Performance Optimization**
     *   The image automatically includes platform-specific optimizations (OpenMP for AMD64, OpenBLAS for ARM64).
+4.  **Camoufox on Servers**
+    *   Prefer `headless="virtual"` on Linux so Camoufox runs inside `xvfb`.
+    *   Mount `/app/browser-profiles` to keep persistent contexts across restarts.
+    *   Mount `/home/appuser/.cache` so fetched Camoufox assets and the GeoIP dataset do not need to be re-downloaded on every redeploy.
 
 ---
 
@@ -959,6 +995,96 @@ You can override the default `config.yml`.
           -v $(pwd)/my-custom-config.yml:/app/config.yml \
           unclecode/crawl4ai:latest # Or your specific tag
         ```
+
+### Default Browser Overrides for Camoufox
+
+The Docker server can boot with a custom default `BrowserConfig` without editing `config.yml`.
+
+Use one of these environment variables:
+
+- `CRAWL4AI_DEFAULT_BROWSER_CONFIG`: JSON string
+- `CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE`: path to a mounted JSON or YAML file
+
+Both formats accept either raw `BrowserConfig` params or a wrapped payload like:
+
+```json
+{
+  "type": "BrowserConfig",
+  "params": {
+    "browser_runtime": "camoufox",
+    "browser_type": "firefox",
+    "use_persistent_context": true,
+    "user_data_dir": "/app/browser-profiles/camoufox-default",
+    "proxy_config": {
+      "server": "http://proxy.example.com:8080",
+      "username": "username",
+      "password": "password"
+    },
+    "camoufox_options": {
+      "headless": "virtual",
+      "geoip": true,
+      "humanize": true
+    }
+  }
+}
+```
+
+For Camoufox, if your override does not specify `extra_args`, the server automatically clears the Chromium flags from `config.yml` so Firefox does not inherit them.
+
+### Webshare Helper Script
+
+If your residential proxy provider exports lines in `host:port:username:password` format, use the helper script to generate the browser config JSON:
+
+```bash
+python scripts/build_camoufox_browser_config.py \
+  --proxy-file "../docs/Webshare residential proxies.txt" \
+  --proxy-index 0 \
+  --profile-dir "/app/browser-profiles/webshare-0" \
+  --output deploy/docker/camoufox-default-browser.json
+```
+
+Then point the container at that file:
+
+```bash
+INSTALL_CAMOUFOX=true \
+CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE=/app/camoufox-default-browser.json \
+docker compose up --build -d
+```
+
+### Coolify Deployment for Camoufox
+
+For a Coolify-managed Camoufox service, use the dedicated compose file in the repo root:
+
+```bash
+docker compose -f docker-compose.coolify.yml up --build -d
+```
+
+That compose file mirrors the VPS-tested shape:
+
+- `INSTALL_CAMOUFOX=true` by default
+- a localhost-only port bind via `CRAWL4AI_PORT_BINDING`
+- persistent volumes for `/home/appuser/.cache` and `/app/browser-profiles`
+- support for `CRAWL4AI_DEFAULT_BROWSER_CONFIG` or `CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE`
+
+For Coolify specifically, the easiest path is to paste a single-line JSON payload into `CRAWL4AI_DEFAULT_BROWSER_CONFIG`.
+
+Generate it with:
+
+```bash
+python scripts/build_camoufox_browser_config.py \
+  --proxy-file "../docs/Webshare residential proxies.txt" \
+  --proxy-index 0 \
+  --profile-dir "/app/browser-profiles/webshare-0" \
+  --compact
+```
+
+Then configure these Coolify environment variables on the app:
+
+- `INSTALL_CAMOUFOX=true`
+- `CRAWL4AI_PORT_BINDING=127.0.0.1:41235:11235`
+- `CRAWL4AI_DEFAULT_BROWSER_CONFIG=<compact JSON from the helper script>`
+
+Point Coolify at `/docker-compose.coolify.yml` for the compose location so redeploys reproduce the same Camoufox runtime and persistent-profile layout that was verified on the VPS.
 
     *   **Using `docker-compose.yml`:** Add a `volumes` section to the service definition:
         ```yaml

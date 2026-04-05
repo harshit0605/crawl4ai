@@ -275,12 +275,9 @@ async def restart_browser(req: KillBrowserRequest):
                         await PERMANENT.close()
 
                 # Reinitialize permanent
-                from utils import load_config
+                from utils import get_default_browser_config, load_config
                 config = load_config()
-                await init_permanent(BrowserConfig(
-                    extra_args=config["crawler"]["browser"].get("extra_args", []),
-                    **config["crawler"]["browser"].get("kwargs", {}),
-                ))
+                await init_permanent(get_default_browser_config(config))
 
             logger.info("🔄 Restarted permanent browser")
             return {"success": True, "restarted": "permanent"}

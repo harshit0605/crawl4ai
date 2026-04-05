@@ -1,4 +1,5 @@
 import dns.resolver
+import json
 import logging
 import yaml
 import os
@@ -6,7 +7,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from fastapi import Request
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 class TaskStatus(str, Enum):
     PROCESSING = "processing"
@@ -149,6 +150,110 @@ def load_config() -> Dict:
             logging.warning(f"Invalid REDIS_TASK_TTL value: {redis_task_ttl}, using default")
 
     return config
+
+
+def load_default_browser_config_params(config: Optional[Dict] = None) -> Dict[str, Any]:
+    """Load default BrowserConfig parameters from config.yml and optional env overrides.
+
+    Supports two optional environment variables:
+
+    - ``CRAWL4AI_DEFAULT_BROWSER_CONFIG``: JSON string containing either raw
+      BrowserConfig params or a ``{"type": "BrowserConfig", "params": {...}}`` envelope.
+    - ``CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE``: path to a JSON/YAML file with the same shape.
+    """
+    config = config or load_config()
+    base_params: Dict[str, Any] = {
+        "extra_args": config["crawler"]["browser"].get("extra_args", []),
+        **config["crawler"]["browser"].get("kwargs", {}),
+    }
+
+    raw_override = os.environ.get("CRAWL4AI_DEFAULT_BROWSER_CONFIG")
+    file_override = os.environ.get("CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE")
+    if raw_override and file_override:
+        raise ValueError(
+            "Set only one of CRAWL4AI_DEFAULT_BROWSER_CONFIG or "
+            "CRAWL4AI_DEFAULT_BROWSER_CONFIG_FILE."
+        )
+
+    override: Dict[str, Any] = {}
+    if file_override:
+        override_path = Path(file_override)
+        if not override_path.exists():
+            raise FileNotFoundError(
+                f"Default browser config file not found: {override_path}"
+            )
+        text = override_path.read_text()
+        if override_path.suffix.lower() in {".yaml", ".yml"}:
+            override = yaml.safe_load(text) or {}
+        else:
+            override = json.loads(text)
+        logging.info(
+            "Loaded default browser config override from %s",
+            override_path,
+        )
+    elif raw_override:
+        override = json.loads(raw_override)
+        logging.info("Loaded default browser config override from environment")
+
+    if not isinstance(override, dict):
+        raise TypeError("Default browser config override must be a JSON/YAML object")
+
+    if override.get("type") == "BrowserConfig":
+        override = override.get("params", {})
+
+    if not isinstance(override, dict):
+        raise TypeError("BrowserConfig override params must be an object")
+
+    merged = _deep_merge(base_params, override)
+
+    # Camoufox should not inherit Chromium flags from config.yml unless
+    # the operator explicitly asked for them.
+    if override.get("browser_runtime") == "camoufox" and "extra_args" not in override:
+        merged["extra_args"] = []
+
+    return merged
+
+
+def get_default_browser_config(config: Optional[Dict] = None):
+    """Build the default BrowserConfig with config/env overrides applied."""
+    from crawl4ai import BrowserConfig
+
+    return BrowserConfig(**load_default_browser_config_params(config))
+
+
+def resolve_request_browser_config(
+    browser_config: Optional[Dict[str, Any]] = None,
+    config: Optional[Dict] = None,
+):
+    """Resolve request browser config against the service default.
+
+    ``/crawl`` and ``/crawl/stream`` receive browser config fragments from API
+    callers. When the service itself was configured with a default browser
+    override (for example Camoufox + proxy + persistent profile), requests that
+    omit ``browser_config`` should inherit that runtime instead of falling back
+    to the library defaults.
+    """
+    from crawl4ai import BrowserConfig
+
+    default_browser_config = get_default_browser_config(config)
+    if not browser_config:
+        return default_browser_config
+
+    if isinstance(browser_config, BrowserConfig):
+        return browser_config
+
+    if not isinstance(browser_config, dict):
+        raise TypeError("browser_config must be a BrowserConfig or mapping")
+
+    override = browser_config
+    if override.get("type") == "BrowserConfig":
+        override = override.get("params", {})
+
+    if not isinstance(override, dict):
+        raise TypeError("browser_config params must be an object")
+
+    merged = _deep_merge(default_browser_config.to_dict(), override)
+    return BrowserConfig.load(merged)
 
 def setup_logging(config: Dict) -> None:
     """Configure application logging."""

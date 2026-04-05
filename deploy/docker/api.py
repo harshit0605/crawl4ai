@@ -45,7 +45,8 @@ from utils import (
     validate_llm_provider,
     get_llm_temperature,
     get_llm_base_url,
-    get_redis_task_ttl
+    get_redis_task_ttl,
+    resolve_request_browser_config,
 )
 from webhook import WebhookDeliveryService
 
@@ -97,12 +98,9 @@ async def handle_llm_qa(
             url = url[:last_q_index]
 
         # Get markdown content (use default config)
-        from utils import load_config
+        from utils import get_default_browser_config, load_config
         cfg = load_config()
-        browser_cfg = BrowserConfig(
-            extra_args=cfg["crawler"]["browser"].get("extra_args", []),
-            **cfg["crawler"]["browser"].get("kwargs", {}),
-        )
+        browser_cfg = get_default_browser_config(cfg)
         crawler = await get_crawler(browser_cfg)
         result = await crawler.arun(url)
         if not result.success:
@@ -306,12 +304,9 @@ async def handle_markdown_request(
         cache_mode = CacheMode.ENABLED if cache == "1" else CacheMode.WRITE_ONLY
 
         from crawler_pool import get_crawler, release_crawler
-        from utils import load_config as _load_config
+        from utils import get_default_browser_config, load_config as _load_config
         _cfg = _load_config()
-        browser_cfg = BrowserConfig(
-            extra_args=_cfg["crawler"]["browser"].get("extra_args", []),
-            **_cfg["crawler"]["browser"].get("kwargs", {}),
-        )
+        browser_cfg = get_default_browser_config(_cfg)
         crawler = await get_crawler(browser_cfg)
         result = await crawler.arun(
             url=decoded_url,
@@ -564,7 +559,7 @@ async def handle_crawl_request(
 
     try:
         urls = [('https://' + url) if not url.startswith(('http://', 'https://')) and not url.startswith(("raw:", "raw://")) else url for url in urls]
-        browser_config = BrowserConfig.load(browser_config)
+        browser_config = resolve_request_browser_config(browser_config, config)
         crawler_config = CrawlerRunConfig.load(crawler_config)
 
         dispatcher = MemoryAdaptiveDispatcher(
@@ -737,7 +732,7 @@ async def handle_stream_crawl_request(
     hooks_info = None
     crawler = None
     try:
-        browser_config = BrowserConfig.load(browser_config)
+        browser_config = resolve_request_browser_config(browser_config, config)
         # browser_config.verbose = True # Set to False or remove for production stress testing
         browser_config.verbose = False
         crawler_config = CrawlerRunConfig.load(crawler_config)
