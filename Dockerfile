@@ -24,6 +24,7 @@ ENV PYTHONFAULTHANDLER=1 \
 
 ARG PYTHON_VERSION=3.12
 ARG INSTALL_TYPE=default
+ARG INSTALL_CAMOUFOX=false
 ARG ENABLE_GPU=false
 ARG TARGETARCH
 
@@ -85,6 +86,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libatspi2.0-0 \
     && apt-get clean \ 
     && rm -rf /var/lib/apt/lists/*
+
+RUN if [ "$INSTALL_CAMOUFOX" = "true" ] || [ "$INSTALL_TYPE" = "all" ] ; then \
+    apt-get update && apt-get install -y --no-install-recommends \
+    libgtk-3-0 \
+    libx11-xcb1 \
+    xvfb \
+    && apt-get clean \ 
+    && rm -rf /var/lib/apt/lists/* ; \
+else \
+    echo "Skipping Camoufox Linux runtime dependencies"; \
+fi
 
 RUN apt-get update && apt-get dist-upgrade -y \
     && rm -rf /var/lib/apt/lists/*
@@ -167,6 +179,10 @@ RUN if [ "$INSTALL_TYPE" = "all" ] ; then \
         pip install "/tmp/project" ; \
     fi
 
+RUN if [ "$INSTALL_CAMOUFOX" = "true" ] && [ "$INSTALL_TYPE" != "all" ] ; then \
+        pip install --no-cache-dir "camoufox[geoip]>=0.4.0" ; \
+    fi
+
 RUN pip install --no-cache-dir --upgrade pip && \
     /tmp/install.sh && \
     python -c "import crawl4ai; print('✅ crawl4ai is ready to rock!')" && \
@@ -178,7 +194,10 @@ RUN playwright install --with-deps
 
 RUN mkdir -p /home/appuser/.cache/ms-playwright \
     && cp -r /root/.cache/ms-playwright/chromium-* /home/appuser/.cache/ms-playwright/ \
-    && chown -R appuser:appuser /home/appuser/.cache/ms-playwright
+    && if [ "$INSTALL_CAMOUFOX" = "true" ] || [ "$INSTALL_TYPE" = "all" ] ; then \
+        HOME=/home/appuser XDG_CACHE_HOME=/home/appuser/.cache python -m camoufox fetch ; \
+    fi \
+    && chown -R appuser:appuser /home/appuser/.cache
 
 RUN crawl4ai-doctor
 
@@ -195,6 +214,9 @@ COPY deploy/docker/static ${APP_HOME}/static
 
 # Change ownership of the application directory to the non-root user
 RUN chown -R appuser:appuser ${APP_HOME}
+
+RUN mkdir -p ${APP_HOME}/browser-profiles \
+    && chown -R appuser:appuser ${APP_HOME}/browser-profiles
 
 # give permissions to redis persistence dirs if used
 RUN mkdir -p /var/lib/redis /var/log/redis && chown -R appuser:appuser /var/lib/redis /var/log/redis
@@ -214,7 +236,9 @@ EXPOSE 6379
 USER appuser
 
 # Set environment variables to ptoduction
-ENV PYTHON_ENV=production 
+ENV PYTHON_ENV=production \
+    HOME=/home/appuser \
+    XDG_CACHE_HOME=/home/appuser/.cache
 
 # Start the application using supervisord
 CMD ["supervisord", "-c", "supervisord.conf"]
