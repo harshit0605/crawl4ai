@@ -18,6 +18,11 @@ services:
       - /dev/shm:/dev/shm
       - crawl4ai_camoufox_cache:/home/appuser/.cache
       - crawl4ai_camoufox_browser_profiles:/app/browser-profiles
+    networks:
+      default: {}
+      trend_intel_shared:
+        aliases:
+          - ${TREND_INTEL_SHARED_NETWORK_ALIAS:-camoufox-service}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:11235/health"]
@@ -30,3 +35,8 @@ services:
 volumes:
   crawl4ai_camoufox_cache:
   crawl4ai_camoufox_browser_profiles:
+
+networks:
+  trend_intel_shared:
+    name: ${TREND_INTEL_SHARED_NETWORK_NAME:-bridge}
+    external: true
